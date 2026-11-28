@@ -467,8 +467,9 @@ class Contract:
         self.assertEqual(event["scheduledTime"], "2026-11-27T10:05:00Z")
 
     def test_a_job_name_without_minutes_falls_back_to_the_start_minute(self):
-        # a Job made by hand from the CronJob (kubectl create job --from=cronjob/...) usually has a name of its own
-        # more than 9 digits: a year past 9999 that the runtimes would not write alike, or no date Node can make
+        # A Job made by hand from the CronJob (kubectl create job --from=cronjob/...) usually has a name of its own.
+        # More than 9 digits is refused: from 10 digits up a value can pass year 9999, which the runtimes would not write
+        # alike, or be a date Node cannot make.
         for name in ("manual-run", "fn-cron-", "fn-cron-12a4", "fn-cron-1234567890", "backup-202611281200", "29930665",
                      "29930665x"):
             before = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime())
