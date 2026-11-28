@@ -453,6 +453,32 @@ class Contract:
         event = json.loads(p.stdout().split("CRON-EVENT ", 1)[1])
         self.assertIn(event["scheduledTime"], (before, after))
 
+    def test_cron_takes_its_scheduled_time_from_the_jobs_name(self):
+        # the CronJob controller names a run's Job "<cronjob>-<minutes since the epoch of its scheduled time>"
+        p = self.cron(TITAN_SCHEDULE="* * * * *", TITAN_JOB_NAME="fnl4hgwkq4hvhf7cu3bqos4p2klm-cron-29930665")
+        self.assertEqual(p.wait(15), 0, p.stderr())
+        event = json.loads(p.stdout().split("CRON-EVENT ", 1)[1])
+        self.assertEqual(event["scheduledTime"], "2026-11-28T04:25:00Z")
+
+    def test_a_scheduled_time_set_outright_wins_over_the_jobs_name(self):
+        p = self.cron(TITAN_SCHEDULED_TIME="2026-11-27T10:05:00Z", TITAN_JOB_NAME="fn-cron-29930665")
+        self.assertEqual(p.wait(15), 0, p.stderr())
+        event = json.loads(p.stdout().split("CRON-EVENT ", 1)[1])
+        self.assertEqual(event["scheduledTime"], "2026-11-27T10:05:00Z")
+
+    def test_a_job_name_without_minutes_falls_back_to_the_start_minute(self):
+        # A Job made by hand from the CronJob (kubectl create job --from=cronjob/...) usually has a name of its own.
+        # More than 9 digits is refused: from 10 digits up a value can pass year 9999, which the runtimes would not write
+        # alike, or be a date Node cannot make.
+        for name in ("manual-run", "fn-cron-", "fn-cron-12a4", "fn-cron-1234567890", "backup-202611281200", "29930665",
+                     "29930665x"):
+            before = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime())
+            p = self.cron(TITAN_JOB_NAME=name)
+            self.assertEqual(p.wait(15), 0, p.stderr())
+            after = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime())
+            event = json.loads(p.stdout().split("CRON-EVENT ", 1)[1])
+            self.assertIn(event["scheduledTime"], (before, after), name)
+
     def test_cron_output_is_not_cut_when_the_process_ends(self):
         p = self.cron(FIXTURE_CRON="bigout")
         self.assertEqual(p.wait(15), 0, p.stderr())

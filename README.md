@@ -76,7 +76,8 @@ handler, `PORT` not plain digits) exits 1 at start.
 | `TITAN_FUNCTION_DIR` | Python, Node.js | where the code is (default `/function`; the tests set it) |
 | `TITAN_FUNCTION_ID`, `TITAN_VERSION_ID` | all | for `context` |
 | `TITAN_TIMEOUT_SECONDS` | all | the time the function has; `context` reports what is left |
-| `TITAN_SCHEDULE`, `TITAN_SCHEDULED_TIME` | all | for the cron event; `TITAN_SCHEDULED_TIME` unset means the start minute, UTC |
+| `TITAN_SCHEDULE`, `TITAN_SCHEDULED_TIME` | all | for the cron event; `TITAN_SCHEDULED_TIME` unset means the minute in `TITAN_JOB_NAME` |
+| `TITAN_JOB_NAME` | all (cron only) | the name of the run's Job, `<cronjob>-<minutes since the epoch of the scheduled time>` as the CronJob controller names it; the scheduled time when `TITAN_SCHEDULED_TIME` is unset. A name whose part after its last `-` is not 1 to 9 digits means the start minute, UTC (a Job made by hand from the CronJob usually has a name that keeps the start minute; one that ends in `-<1 to 9 digits>` is read as minutes all the same) |
 
 ## A Go function
 

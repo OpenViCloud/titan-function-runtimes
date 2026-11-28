@@ -3,7 +3,8 @@
 // the kernel gives PID 1 no default action for SIGTERM, so it handles SIGTERM itself. No npm package.
 //
 // Environment: PORT, TITAN_HANDLER (`module.function`), TITAN_TRIGGER (`http` or `cron`), TITAN_FUNCTION_ID,
-// TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS, TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_FUNCTION_DIR (default /function).
+// TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS, TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_JOB_NAME, TITAN_FUNCTION_DIR
+// (default /function).
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -206,8 +207,18 @@ function runHttp(handler) {
   server.listen(port);
 }
 
+// TITAN_SCHEDULED_TIME when set; otherwise the minute in the run's Job name, which the CronJob controller makes
+// "<cronjob>-<minutes since the epoch of the scheduled time>"; otherwise the start minute, UTC. Only 1 to 9 digits after
+// the last "-" count: every runtime formats those the same (a year of four digits).
+function scheduledTimeOf(env) {
+  if (env.TITAN_SCHEDULED_TIME) return env.TITAN_SCHEDULED_TIME;
+  const minutes = /-([0-9]{1,9})$/.exec(env.TITAN_JOB_NAME ?? '')?.[1];
+  if (minutes !== undefined) return new Date(Number(minutes) * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+  return new Date().toISOString().replace(/:\d\d\.\d+Z$/, ':00Z');
+}
+
 async function runCron(handler) {
-  const scheduledTime = process.env.TITAN_SCHEDULED_TIME || new Date().toISOString().replace(/:\d\d\.\d+Z$/, ':00Z');
+  const scheduledTime = scheduledTimeOf(process.env);
   const event = { trigger: 'cron', schedule: process.env.TITAN_SCHEDULE ?? '', scheduledTime };
   onTerm = () => process.exit(143);
   let code = 0;

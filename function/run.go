@@ -83,8 +83,19 @@ func configFrom(getenv func(string) string, now time.Time) (config, error) {
 			c.timeout = max(time.Duration(math.Min(s, maxTimeoutSeconds)*float64(time.Second)), 1) // a tiny one is a deadline too
 		}
 	}
+	// Unset: the minute in the run's Job name, which the CronJob controller makes "<cronjob>-<minutes since the epoch of
+	// the scheduled time>"; otherwise the start minute, UTC. Only 1 to 9 digits after the last "-" count: every runtime
+	// formats those the same (a year of four digits).
 	if c.scheduledTime == "" {
-		c.scheduledTime = now.UTC().Truncate(time.Minute).Format("2006-01-02T15:04:05Z")
+		at := now.UTC().Truncate(time.Minute)
+		name := getenv("TITAN_JOB_NAME")
+		if dash := strings.LastIndex(name, "-"); dash >= 0 {
+			if minutes := name[dash+1:]; len(minutes) >= 1 && len(minutes) <= 9 && strings.Trim(minutes, "0123456789") == "" {
+				n, _ := strconv.ParseInt(minutes, 10, 64)
+				at = time.Unix(n*60, 0).UTC()
+			}
+		}
+		c.scheduledTime = at.Format("2006-01-02T15:04:05Z")
 	}
 	return c, nil
 }

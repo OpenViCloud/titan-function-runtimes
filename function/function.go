@@ -12,7 +12,7 @@
 // PID 1 in the pod: Start handles SIGTERM itself.
 //
 // Environment: PORT, TITAN_TRIGGER (http or cron), TITAN_FUNCTION_ID, TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS,
-// TITAN_SCHEDULE, TITAN_SCHEDULED_TIME.
+// TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_JOB_NAME.
 package function
 
 import (
