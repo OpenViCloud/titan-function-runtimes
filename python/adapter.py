@@ -4,7 +4,8 @@ The contract is the one in titan-ops features/ovc-function/design.md#runtimes. T
 kernel gives PID 1 no default action for SIGTERM, so it handles SIGTERM itself. Standard library only.
 
 Environment: PORT, TITAN_HANDLER (`module.function`), TITAN_TRIGGER (`http` or `cron`), TITAN_FUNCTION_ID,
-TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS, TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_FUNCTION_DIR (default /function).
+TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS, TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_JOB_NAME, TITAN_FUNCTION_DIR
+(default /function).
 """
 import base64
 import http.server
@@ -330,11 +331,12 @@ def run_http(handler):
 
 def _scheduled_time():
     """TITAN_SCHEDULED_TIME when set; otherwise the minute in the run's Job name, which the CronJob controller makes
-    "<cronjob>-<minutes since the epoch of the scheduled time>"; otherwise (a Job made by hand) the start minute, UTC."""
+    "<cronjob>-<minutes since the epoch of the scheduled time>"; otherwise the start minute, UTC. Only 1 to 9 digits after
+    the last "-" count: every runtime formats those the same (a year of four digits)."""
     if os.environ.get("TITAN_SCHEDULED_TIME"):
         return os.environ["TITAN_SCHEDULED_TIME"]
-    minutes = os.environ.get("TITAN_JOB_NAME", "").rpartition("-")[2]
-    if minutes and len(minutes) <= 12 and all(c in "0123456789" for c in minutes):
+    _, dash, minutes = os.environ.get("TITAN_JOB_NAME", "").rpartition("-")
+    if dash and 1 <= len(minutes) <= 9 and all(c in "0123456789" for c in minutes):
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(minutes) * 60))
     return time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime())
 

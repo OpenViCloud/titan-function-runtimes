@@ -26,7 +26,7 @@ func TestConfigFrom(t *testing.T) {
 	if c.scheduledTime != "2026-11-28T04:25:00Z" {
 		t.Fatalf("the Job's name: %+v", c)
 	}
-	for _, name := range []string{"manual-run", "fn-cron-", "fn-cron-12a4", "fn-cron-1234567890123", "29930665x"} {
+	for _, name := range []string{"manual-run", "fn-cron-", "fn-cron-12a4", "fn-cron-1234567890", "backup-202611281200", "29930665", "29930665x"} {
 		if c, _ := configFrom(env(map[string]string{"TITAN_JOB_NAME": name}), now); c.scheduledTime != "2026-11-27T10:05:00Z" {
 			t.Errorf("TITAN_JOB_NAME=%q has no minutes: the start minute, got %q", name, c.scheduledTime)
 		}

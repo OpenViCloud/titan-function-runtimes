@@ -84,13 +84,16 @@ func configFrom(getenv func(string) string, now time.Time) (config, error) {
 		}
 	}
 	// Unset: the minute in the run's Job name, which the CronJob controller makes "<cronjob>-<minutes since the epoch of
-	// the scheduled time>"; a Job made by hand has none, so the start minute, UTC.
+	// the scheduled time>"; otherwise the start minute, UTC. Only 1 to 9 digits after the last "-" count: every runtime
+	// formats those the same (a year of four digits).
 	if c.scheduledTime == "" {
 		at := now.UTC().Truncate(time.Minute)
 		name := getenv("TITAN_JOB_NAME")
-		if minutes := name[strings.LastIndex(name, "-")+1:]; len(minutes) >= 1 && len(minutes) <= 12 && strings.Trim(minutes, "0123456789") == "" {
-			n, _ := strconv.ParseInt(minutes, 10, 64)
-			at = time.Unix(n*60, 0).UTC()
+		if dash := strings.LastIndex(name, "-"); dash >= 0 {
+			if minutes := name[dash+1:]; len(minutes) >= 1 && len(minutes) <= 9 && strings.Trim(minutes, "0123456789") == "" {
+				n, _ := strconv.ParseInt(minutes, 10, 64)
+				at = time.Unix(n*60, 0).UTC()
+			}
 		}
 		c.scheduledTime = at.Format("2006-01-02T15:04:05Z")
 	}
