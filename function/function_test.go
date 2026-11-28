@@ -22,6 +22,15 @@ func TestConfigFrom(t *testing.T) {
 	if err != nil || c.port != "9000" || c.trigger != "cron" || c.timeout != 2500*time.Millisecond || c.scheduledTime != "2026-01-01T00:00:00Z" {
 		t.Fatalf("set: %+v %v", c, err)
 	}
+	c, _ = configFrom(env(map[string]string{"TITAN_TRIGGER": "cron", "TITAN_JOB_NAME": "fnx-cron-29930665"}), now)
+	if c.scheduledTime != "2026-11-28T04:25:00Z" {
+		t.Fatalf("the Job's name: %+v", c)
+	}
+	for _, name := range []string{"manual-run", "fn-cron-", "fn-cron-12a4", "fn-cron-1234567890123", "29930665x"} {
+		if c, _ := configFrom(env(map[string]string{"TITAN_JOB_NAME": name}), now); c.scheduledTime != "2026-11-27T10:05:00Z" {
+			t.Errorf("TITAN_JOB_NAME=%q has no minutes: the start minute, got %q", name, c.scheduledTime)
+		}
+	}
 	for _, bad := range []map[string]string{{"PORT": "abc"}, {"PORT": "70000"}, {"PORT": "-1"}, {"PORT": "+80"}, {"PORT": " 80"}, {"TITAN_TRIGGER": "queue"}} {
 		if _, err := configFrom(env(bad), now); err == nil {
 			t.Errorf("%v should be refused", bad)

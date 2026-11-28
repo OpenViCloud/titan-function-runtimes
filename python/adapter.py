@@ -328,9 +328,20 @@ def run_http(handler):
     threading.Event().wait()
 
 
+def _scheduled_time():
+    """TITAN_SCHEDULED_TIME when set; otherwise the minute in the run's Job name, which the CronJob controller makes
+    "<cronjob>-<minutes since the epoch of the scheduled time>"; otherwise (a Job made by hand) the start minute, UTC."""
+    if os.environ.get("TITAN_SCHEDULED_TIME"):
+        return os.environ["TITAN_SCHEDULED_TIME"]
+    minutes = os.environ.get("TITAN_JOB_NAME", "").rpartition("-")[2]
+    if minutes and len(minutes) <= 12 and all(c in "0123456789" for c in minutes):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(minutes) * 60))
+    return time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime())
+
+
 def run_cron(handler):
     schedule = os.environ.get("TITAN_SCHEDULE", "")
-    scheduled = os.environ.get("TITAN_SCHEDULED_TIME") or time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime())
+    scheduled = _scheduled_time()
     event = {"trigger": "cron", "schedule": schedule, "scheduledTime": scheduled}
     signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
     context = _context({}, _timeout())

@@ -206,8 +206,17 @@ function runHttp(handler) {
   server.listen(port);
 }
 
+// TITAN_SCHEDULED_TIME when set; otherwise the minute in the run's Job name, which the CronJob controller makes
+// "<cronjob>-<minutes since the epoch of the scheduled time>"; otherwise (a Job made by hand) the start minute, UTC.
+function scheduledTimeOf(env) {
+  if (env.TITAN_SCHEDULED_TIME) return env.TITAN_SCHEDULED_TIME;
+  const minutes = (env.TITAN_JOB_NAME ?? '').split('-').pop();
+  if (/^[0-9]{1,12}$/.test(minutes)) return new Date(Number(minutes) * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+  return new Date().toISOString().replace(/:\d\d\.\d+Z$/, ':00Z');
+}
+
 async function runCron(handler) {
-  const scheduledTime = process.env.TITAN_SCHEDULED_TIME || new Date().toISOString().replace(/:\d\d\.\d+Z$/, ':00Z');
+  const scheduledTime = scheduledTimeOf(process.env);
   const event = { trigger: 'cron', schedule: process.env.TITAN_SCHEDULE ?? '', scheduledTime };
   onTerm = () => process.exit(143);
   let code = 0;
