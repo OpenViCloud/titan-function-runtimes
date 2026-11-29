@@ -53,7 +53,8 @@ def key_matches(values, expected):
     """Whether the call's X-Function-Key headers are one value whose SHA-256 is expected (compared in constant time)."""
     if len(values) != 1:
         return False
-    given = hashlib.sha256(values[0].encode("latin-1", "replace")).hexdigest()
+    # http.server keeps the spaces and tabs around a header value, Node.js does not: neither is part of the key
+    given = hashlib.sha256(values[0].strip(" \t").encode("latin-1", "replace")).hexdigest()
     return hmac.compare_digest(given.encode(), expected.encode())
 
 
@@ -291,7 +292,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.server.inflight.enter()
         try:
             if self.server.key_hash is not None and not key_matches(self.headers.get_all(KEY_HEADER) or [], self.server.key_hash):
-                # before the body is read: a caller without the key costs no more than its headers
+                # the body is neither read nor passed on: a caller without the key costs no more than its headers
                 self._send(401, [("Content-Type", "text/plain; charset=utf-8")], b"Unauthorized", close=True)
                 return
             try:

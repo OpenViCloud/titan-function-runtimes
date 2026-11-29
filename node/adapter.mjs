@@ -157,7 +157,7 @@ function runHttp(handler) {
     };
     try {
       if (keyHash !== null && !keyMatches(req.headersDistinct[KEY_HEADER], keyHash)) {
-        // before the body is read: a caller without the key costs no more than its headers
+        // the body is discarded, not buffered or passed on: a caller without the key costs no more than its headers
         res.setHeader('connection', 'close');
         req.resume();
         return send(401, [['content-type', 'text/plain; charset=utf-8']], Buffer.from('Unauthorized'));

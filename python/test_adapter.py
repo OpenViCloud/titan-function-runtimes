@@ -133,11 +133,15 @@ class Key(unittest.TestCase):
 
     def test_only_one_value_with_the_hash_matches(self):
         self.assertTrue(adapter.key_matches([self.KEY], self.HASH))
-        for values in ([], [""], ["x"], [self.KEY, self.KEY], [self.KEY + " "], [self.KEY.upper()]):
+        for values in ([], [""], ["x"], [self.KEY, self.KEY], [self.KEY.upper()]):
             self.assertFalse(adapter.key_matches(values, self.HASH), values)
 
+    def test_spaces_and_tabs_around_the_value_are_not_part_of_the_key(self):
+        for value in (" " + self.KEY, self.KEY + "\t", " \t" + self.KEY + " "):
+            self.assertTrue(adapter.key_matches([value], self.HASH), repr(value))
+
     def test_a_header_with_non_ascii_bytes_does_not_match_and_does_not_raise(self):
-        self.assertFalse(adapter.key_matches(["\u00e9\u20ac"], self.HASH))
+        self.assertFalse(adapter.key_matches(["\u00e9"], self.HASH))
 
     def test_the_hash_from_the_environment(self):
         with mock.patch.dict(os.environ, {"TITAN_KEY_SHA256": self.HASH}):

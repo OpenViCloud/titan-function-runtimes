@@ -622,58 +622,73 @@ class DynamicLoadContract(Contract):
         self.assertEqual(p.wait(10), 1)
         self.assertTrue(p.stderr().strip())
 
-    # --- the URL's key (titan-ops features/ovc-function/design.md#function-url): Python and Node.js check it, Go does not yet
 
-    def test_a_keyed_function_answers_401_to_a_call_without_the_key_and_does_not_call_the_function(self):
+class KeyedUrlContract(Contract):
+    """The URL's key (titan-ops features/ovc-function/design.md#function-url): Python and Node.js check it, Go does not."""
+
+    def test_a_call_without_the_right_key_is_401_and_gets_nothing_of_the_function(self):
         p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
         for headers in ({}, {"X-Function-Key": "wrong"}, {"X-Function-Key": ""}, {"X-Function-Key": KEY.upper()}):
             r = request(p.port, "GET", "/echo", headers=headers)
-            self.assertEqual((r.status, r.body), (401, b"Unauthorized"), headers)
+            self.assertEqual((r.status, r.body), (401, b"Unauthorized"), headers)  # /echo would answer with the event
             self.assertEqual(r.headers.get("content-type"), "text/plain; charset=utf-8")
         for method in ("HEAD", "POST", "OPTIONS"):
             self.assertEqual(request(p.port, method, "/echo", body=b"x" if method == "POST" else None).status, 401, method)
 
-    def test_a_keyed_function_answers_the_right_key_and_the_function_never_sees_it(self):
+    def test_the_right_key_reaches_the_function_which_never_sees_it(self):
         p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
-        r = request(p.port, "POST", "/echo", body=b"hi", headers={"x-function-key": KEY, "X-Other": "1"})
-        self.assertEqual(r.status, 200)
-        got = r.json()["event"]
-        self.assertNotIn("x-function-key", got["headers"], "the key is the caller's secret, not an input of the function")
-        self.assertEqual((got["headers"]["x-other"], got["body"]), ("1", "hi"))
+        for method in ("GET", "POST", "HEAD", "OPTIONS"):
+            for name in ("X-Function-Key", "x-function-key"):
+                r = request(p.port, method, "/echo", body=b"hi" if method == "POST" else None, headers={name: KEY, "X-Other": "1"})
+                self.assertEqual(r.status, 200, (method, name))
+                if method == "GET":
+                    got = r.json()["event"]
+                    self.assertNotIn("x-function-key", got["headers"], "the key is the caller's secret, not an input of the function")
+                    self.assertEqual(got["headers"]["x-other"], "1")
 
-    def test_a_key_sent_twice_is_refused(self):
+    def test_spaces_and_tabs_around_the_key_are_not_part_of_it(self):
+        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
+        for value in (" " + KEY, KEY + " ", "\t" + KEY + "\t"):
+            self.assertEqual(request(p.port, "GET", "/echo", headers={"X-Function-Key": value}).status, 200, repr(value))
+
+    def test_a_key_sent_twice_is_refused_in_either_order(self):
+        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
+        for first, second in ((KEY, KEY), ("wrong", KEY), (KEY, "wrong")):
+            conn = http.client.HTTPConnection("127.0.0.1", p.port, timeout=15)
+            self.addCleanup(conn.close)
+            conn.putrequest("GET", "/echo")
+            conn.putheader("X-Function-Key", first)
+            conn.putheader("X-Function-Key", second)
+            conn.endheaders()
+            self.assertEqual(conn.getresponse().status, 401, (first, second))
+
+    def test_a_refusal_closes_the_connection_so_the_unread_body_is_not_a_next_request(self):
         p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
         conn = http.client.HTTPConnection("127.0.0.1", p.port, timeout=15)
         self.addCleanup(conn.close)
-        conn.putrequest("GET", "/echo")
-        conn.putheader("X-Function-Key", KEY)
-        conn.putheader("X-Function-Key", KEY)
-        conn.endheaders()
-        self.assertEqual(conn.getresponse().status, 401)
-
-    def test_a_refusal_is_not_a_keep_alive_dead_end(self):
-        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
-        conn = http.client.HTTPConnection("127.0.0.1", p.port, timeout=15)
-        self.addCleanup(conn.close)
-        conn.request("POST", "/echo", body=b"x" * 100_000)
-        self.assertEqual(conn.getresponse().status, 401)
-        conn.close()
+        conn.request("POST", "/echo", body=b"GET /echo HTTP/1.1\r\nX-Function-Key: " + KEY.encode() + b"\r\n\r\n" + b"x" * 50_000)
+        r = conn.getresponse()
+        self.assertEqual((r.status, r.getheader("connection")), (401, "close"))
+        r.read()
         self.assertEqual(request(p.port, "GET", "/echo", headers={"X-Function-Key": KEY}).status, 200)
 
-    def test_without_a_key_hash_every_call_is_public(self):
+    def test_without_a_key_hash_every_call_is_public_but_the_header_is_still_not_the_functions(self):
         for env in ({}, {"TITAN_KEY_SHA256": ""}):
             p = self.serve(**env)
             self.assertEqual(request(p.port, "GET", "/string").status, 200, env)
-            self.assertEqual(request(p.port, "GET", "/string", headers={"X-Function-Key": "anything"}).status, 200, env)
+            r = request(p.port, "GET", "/echo", headers={"X-Function-Key": "anything"})
+            self.assertEqual(r.status, 200, env)
+            self.assertNotIn("x-function-key", r.json()["event"]["headers"])
 
     def test_a_key_hash_that_is_not_64_lower_case_hex_does_not_start(self):
         for bad in ("abc", KEY_SHA256.upper(), KEY_SHA256 + "0", " " + KEY_SHA256):
             self.assert_does_not_start(TITAN_KEY_SHA256=bad)
 
-    def test_cron_does_not_check_a_key(self):
-        p = self.cron(TITAN_KEY_SHA256=KEY_SHA256, TITAN_SCHEDULE="* * * * *")
-        self.assertEqual(p.wait(15), 0, p.stderr())
-        self.assertIn("CRON-EVENT", p.stdout())
+    def test_cron_does_not_read_the_key_hash(self):
+        for hash_ in (KEY_SHA256, "malformed"):
+            p = self.cron(TITAN_KEY_SHA256=hash_, TITAN_SCHEDULE="* * * * *")
+            self.assertEqual(p.wait(15), 0, p.stderr())
+            self.assertIn("CRON-EVENT", p.stdout())
 
 
 def _ignore(fn):
@@ -693,7 +708,7 @@ def _wait_for(read, needle, timeout=5):
     raise AssertionError(f"{needle!r} never appeared; saw {read()!r}")
 
 
-class PythonContract(DynamicLoadContract, unittest.TestCase):
+class PythonContract(DynamicLoadContract, KeyedUrlContract, unittest.TestCase):
     runtime = "python"
 
     def test_sys_exit_in_a_handler_is_a_500_and_the_adapter_lives_on(self):
@@ -705,7 +720,7 @@ class PythonContract(DynamicLoadContract, unittest.TestCase):
         return [sys.executable, os.path.join(ROOT, "python", "adapter.py")]
 
 
-class NodeContract(DynamicLoadContract, unittest.TestCase):
+class NodeContract(DynamicLoadContract, KeyedUrlContract, unittest.TestCase):
     runtime = "node"
 
     def test_cron_survives_a_promise_left_unhandled(self):
