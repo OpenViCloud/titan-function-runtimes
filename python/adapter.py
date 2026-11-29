@@ -5,9 +5,11 @@ kernel gives PID 1 no default action for SIGTERM, so it handles SIGTERM itself. 
 
 Environment: PORT, TITAN_HANDLER (`module.function`), TITAN_TRIGGER (`http` or `cron`), TITAN_FUNCTION_ID,
 TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS, TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_JOB_NAME, TITAN_FUNCTION_DIR
-(default /function).
+(default /function), TITAN_KEY_SHA256 (an HTTP function with it answers only a call whose X-Function-Key hashes to it).
 """
 import base64
+import hashlib
+import hmac
 import http.server
 import importlib
 import inspect
@@ -30,6 +32,29 @@ HEADER_VALUE = re.compile(r"[\t\x20-\x7e]*")  # visible ASCII: what every runtim
 CHUNK_SIZE = re.compile(r"[0-9a-fA-F]{1,8}")
 TARGET = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?([^?]*)(?:\?(.*))?$", re.S)
 TOKEN_CHARS = frozenset("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+KEY_HEADER = "x-function-key"
+KEY_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def key_hash_from_env():
+    """The hash a call's X-Function-Key must have, or None for a public function. A value that is not 64 lower-case hex
+    digits is an error: a function meant to be locked must not start open."""
+    raw = os.environ.get("TITAN_KEY_SHA256", "")
+    if raw == "":
+        return None
+    if not KEY_HASH.fullmatch(raw):
+        sys.exit("TITAN_KEY_SHA256 is not 64 lower-case hex digits")
+    return raw
+
+
+def key_matches(values, expected):
+    """Whether the call's X-Function-Key headers are one value whose SHA-256 is expected (compared in constant time)."""
+    if len(values) != 1:
+        return False
+    given = hashlib.sha256(values[0].encode("latin-1", "replace")).hexdigest()
+    return hmac.compare_digest(given.encode(), expected.encode())
 
 
 class Context:
@@ -164,6 +189,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.inflight = Inflight()
         self.stopping = False
         self.timeout_seconds = _timeout()
+        self.key_hash = key_hash_from_env()
         # dual-stack when the kernel has IPv6, IPv4 only when it does not (the socket call itself fails then)
         for family, address in ((socket.AF_INET6, "::"), (socket.AF_INET, "0.0.0.0")):
             self.address_family = family
@@ -264,6 +290,10 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
     def _serve(self):
         self.server.inflight.enter()
         try:
+            if self.server.key_hash is not None and not key_matches(self.headers.get_all(KEY_HEADER) or [], self.server.key_hash):
+                # before the body is read: a caller without the key costs no more than its headers
+                self._send(401, [("Content-Type", "text/plain; charset=utf-8")], b"Unauthorized", close=True)
+                return
             try:
                 body = self._read_body()
             except BadRequest:
@@ -280,7 +310,8 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 query[key] = query[key] + "," + value if key in query else value
             headers = {}
             for key in self.headers:
-                headers[key.lower()] = ", ".join(self.headers.get_all(key))
+                if key.lower() != KEY_HEADER:  # the key is the caller's secret: the function never sees it
+                    headers[key.lower()] = ", ".join(self.headers.get_all(key))
             try:
                 text, is_b64 = body.decode("utf-8"), False
             except UnicodeDecodeError:

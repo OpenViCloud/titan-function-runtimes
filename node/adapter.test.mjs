@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadHandler, splitTarget, toResponse } from './adapter.mjs';
+import { createHash } from 'node:crypto';
+import { keyMatches, loadHandler, splitTarget, toResponse } from './adapter.mjs';
 
 function codeDir(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'titan-node-'));
@@ -69,4 +70,13 @@ test('a request target is reduced to its path and raw query', () => {
 
 test('one header per name, the last wins; a server header is the adapter\'s', () => {
   assert.deepEqual(toResponse({ statusCode: 200, headers: { 'X-A': '1', 'x-a': '2', Server: 'mine' } }).headers, [['x-a', '2']]);
+});
+
+test('only one value with the hash is the key', () => {
+  const key = 'ovcf_' + 'k'.repeat(43);
+  const hash = createHash('sha256').update(key).digest('hex');
+  assert.equal(keyMatches([key], hash), true);
+  for (const values of [undefined, [], [''], ['x'], [key, key], [key + ' '], [key.toUpperCase()], ['\u00e9\u20ac']]) {
+    assert.equal(keyMatches(values, hash), false, JSON.stringify(values));
+  }
 });

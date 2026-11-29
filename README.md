@@ -78,6 +78,7 @@ handler, `PORT` not plain digits) exits 1 at start.
 | `TITAN_TIMEOUT_SECONDS` | all | the time the function has; `context` reports what is left |
 | `TITAN_SCHEDULE`, `TITAN_SCHEDULED_TIME` | all | for the cron event; `TITAN_SCHEDULED_TIME` unset means the minute in `TITAN_JOB_NAME` |
 | `TITAN_JOB_NAME` | all (cron only) | the name of the run's Job, `<cronjob>-<minutes since the epoch of the scheduled time>` as the CronJob controller names it; the scheduled time when `TITAN_SCHEDULED_TIME` is unset. A name whose part after its last `-` is not 1 to 9 digits means the start minute, UTC (a Job made by hand from the CronJob usually has a name that keeps the start minute; one that ends in `-<1 to 9 digits>` is read as minutes all the same) |
+| `TITAN_KEY_SHA256` | Python, Node.js (HTTP only) | 64 lower-case hex digits: the SHA-256 of the key a call must carry in `X-Function-Key`. Set, a call without that header (exactly one value), or with another key, is answered `401 Unauthorized` (`text/plain`) before its body is read and the function is not called; the header is never in `event.headers`. Unset or empty, the function is public; any other value, the adapter does not start. Go does not check a key yet: its adapter is a library inside the customer's `bootstrap` (`titan-ops features/ovc-function/design.md#function-url`) |
 
 ## A Go function
 

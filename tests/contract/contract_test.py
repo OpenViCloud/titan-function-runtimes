@@ -8,6 +8,7 @@ cron process, and compares what comes back. A language that drifts from the cont
 Run:  python3 tests/contract/contract_test.py [-k Python]      (needs python3, node 22+ and go)
 """
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -25,6 +26,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 FIXTURES = os.path.join(HERE, "fixtures")
 MAX_BODY = 6 * 1024 * 1024
+KEY = "ovcf_" + "k" * 43
+KEY_SHA256 = hashlib.sha256(KEY.encode()).hexdigest()
 INVALID_RETURNS = 13  # entries of INVALID in fixtures/python/main.py and fixtures/node/index.mjs
 
 
@@ -618,6 +621,59 @@ class DynamicLoadContract(Contract):
         p = self.start(TITAN_TRIGGER="cron", TITAN_HANDLER="nomodule.handler")
         self.assertEqual(p.wait(10), 1)
         self.assertTrue(p.stderr().strip())
+
+    # --- the URL's key (titan-ops features/ovc-function/design.md#function-url): Python and Node.js check it, Go does not yet
+
+    def test_a_keyed_function_answers_401_to_a_call_without_the_key_and_does_not_call_the_function(self):
+        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
+        for headers in ({}, {"X-Function-Key": "wrong"}, {"X-Function-Key": ""}, {"X-Function-Key": KEY.upper()}):
+            r = request(p.port, "GET", "/echo", headers=headers)
+            self.assertEqual((r.status, r.body), (401, b"Unauthorized"), headers)
+            self.assertEqual(r.headers.get("content-type"), "text/plain; charset=utf-8")
+        for method in ("HEAD", "POST", "OPTIONS"):
+            self.assertEqual(request(p.port, method, "/echo", body=b"x" if method == "POST" else None).status, 401, method)
+
+    def test_a_keyed_function_answers_the_right_key_and_the_function_never_sees_it(self):
+        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
+        r = request(p.port, "POST", "/echo", body=b"hi", headers={"x-function-key": KEY, "X-Other": "1"})
+        self.assertEqual(r.status, 200)
+        got = r.json()["event"]
+        self.assertNotIn("x-function-key", got["headers"], "the key is the caller's secret, not an input of the function")
+        self.assertEqual((got["headers"]["x-other"], got["body"]), ("1", "hi"))
+
+    def test_a_key_sent_twice_is_refused(self):
+        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
+        conn = http.client.HTTPConnection("127.0.0.1", p.port, timeout=15)
+        self.addCleanup(conn.close)
+        conn.putrequest("GET", "/echo")
+        conn.putheader("X-Function-Key", KEY)
+        conn.putheader("X-Function-Key", KEY)
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 401)
+
+    def test_a_refusal_is_not_a_keep_alive_dead_end(self):
+        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
+        conn = http.client.HTTPConnection("127.0.0.1", p.port, timeout=15)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/echo", body=b"x" * 100_000)
+        self.assertEqual(conn.getresponse().status, 401)
+        conn.close()
+        self.assertEqual(request(p.port, "GET", "/echo", headers={"X-Function-Key": KEY}).status, 200)
+
+    def test_without_a_key_hash_every_call_is_public(self):
+        for env in ({}, {"TITAN_KEY_SHA256": ""}):
+            p = self.serve(**env)
+            self.assertEqual(request(p.port, "GET", "/string").status, 200, env)
+            self.assertEqual(request(p.port, "GET", "/string", headers={"X-Function-Key": "anything"}).status, 200, env)
+
+    def test_a_key_hash_that_is_not_64_lower_case_hex_does_not_start(self):
+        for bad in ("abc", KEY_SHA256.upper(), KEY_SHA256 + "0", " " + KEY_SHA256):
+            self.assert_does_not_start(TITAN_KEY_SHA256=bad)
+
+    def test_cron_does_not_check_a_key(self):
+        p = self.cron(TITAN_KEY_SHA256=KEY_SHA256, TITAN_SCHEDULE="* * * * *")
+        self.assertEqual(p.wait(15), 0, p.stderr())
+        self.assertIn("CRON-EVENT", p.stdout())
 
 
 def _ignore(fn):
