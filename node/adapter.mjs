@@ -176,7 +176,7 @@ function runHttp(handler) {
     };
     try {
       if (keyHash !== null && !keyMatches(req.headersDistinct[KEY_HEADER], keyHash)) {
-        // the body is discarded, not buffered or passed on: a caller without the key costs no more than its headers. The
+        // the body is discarded, not buffered or passed on, and the function is not called. The
         // answer waits for the body to end (at most 1 s, 16 times the cap), as a caller that sends it all before it reads
         // would otherwise get a reset instead of the 401
         res.setHeader('connection', 'close');

@@ -259,15 +259,21 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
     def _too_large(self):
         self._refuse(413, b"Request Entity Too Large")
 
-    def _refuse(self, status, text):
-        """Answers without reading the body, then closes: the connection is not a next request."""
+    def _refuse(self, status, text, within=None):
+        """Answers first, then closes the connection (what is left on the wire is not a next request), dropping what the
+        client still sends so the answer is not lost to a reset: for `within` seconds in all when given, else until the
+        client has gone quiet for 1 s."""
+        deadline = None if within is None else time.monotonic() + within
         self._send(status, [("Content-Type", "text/plain; charset=utf-8")], text, close=True)
         # lingering close: read what the client is still sending, so the answer is not lost to a reset
         try:
             self.connection.shutdown(socket.SHUT_WR)
-            self.connection.settimeout(1.0)
             drained = 0
             while drained < 16 * MAX_BODY:
+                left = 1.0 if deadline is None else deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.connection.settimeout(left)
                 chunk = self.connection.recv(1 << 16)
                 if not chunk:
                     break
@@ -296,8 +302,8 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.server.inflight.enter()
         try:
             if self.server.key_hash is not None and not key_matches(self.headers.get_all(KEY_HEADER) or [], self.server.key_hash):
-                # the body is neither read nor passed on: a caller without the key costs no more than its headers
-                self._refuse(401, b"Unauthorized")
+                # the body is not buffered or passed on, only dropped after the answer (1 s at most), and the function is not called
+                self._refuse(401, b"Unauthorized", within=1.0)
                 return
             try:
                 body = self._read_body()

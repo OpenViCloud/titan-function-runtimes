@@ -17,10 +17,11 @@ repository, sets that): `/function` holds the customer's code and is read-only, 
 
 ## The contract
 
-The same for every runtime, with the differences named. `tests/contract/contract_test.py` runs its cases against all three; the
-cases that need a handler of the wrong shape (a dynamic language can return one, a typed Go handler cannot), the ones about
-loading a module (Go links its handler at build time), `sys.exit` in a handler (Python), a promise left unhandled (Node.js), the URL's key (Python and Node.js: Go does not check one) and a SIGTERM during
-the program's own initialisation (Go) run against the languages they apply to only.
+The same for every runtime, with the differences named. `tests/contract/contract_test.py` runs its cases against all three;
+the cases that need a handler of the wrong shape (a dynamic language can return one, a typed Go handler cannot), the ones
+about loading a module (Go links its handler at build time), `sys.exit` in a handler (Python), a promise left unhandled
+(Node.js), the URL's key (Python and Node.js: Go does not check one) and a SIGTERM during the program's own initialisation
+(Go) run against the languages they apply to only.
 
 **HTTP** (`TITAN_TRIGGER=http`, the default): the adapter listens on `$PORT` and turns a request into an `event` and the
 return value into the response. Python and Node.js first check the URL's key when `TITAN_KEY_SHA256` is set (the table below).
