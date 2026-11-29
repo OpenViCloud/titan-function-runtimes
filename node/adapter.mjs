@@ -134,6 +134,25 @@ export function keyMatches(values, expected) {
   return timingSafeEqual(Buffer.from(given), Buffer.from(expected));
 }
 
+// Reads and drops what the client is still sending: until it ends, 1 s, or 16 times the body cap.
+function discard(req) {
+  return new Promise((resolve) => {
+    let seen = 0;
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, 1000);
+    req.on('data', (chunk) => {
+      seen += chunk.length;
+      if (seen > 16 * MAX_BODY) done();
+    });
+    req.once('end', done);
+    req.once('close', done);
+    req.once('error', done);
+  });
+}
+
 function runHttp(handler) {
   const raw = process.env.PORT || '8080';
   const port = Number(raw);
@@ -157,9 +176,11 @@ function runHttp(handler) {
     };
     try {
       if (keyHash !== null && !keyMatches(req.headersDistinct[KEY_HEADER], keyHash)) {
-        // the body is discarded, not buffered or passed on: a caller without the key costs no more than its headers
+        // the body is discarded, not buffered or passed on: a caller without the key costs no more than its headers. The
+        // answer waits for the body to end (at most 1 s, 16 times the cap), as a caller that sends it all before it reads
+        // would otherwise get a reset instead of the 401
         res.setHeader('connection', 'close');
-        req.resume();
+        await discard(req);
         return send(401, [['content-type', 'text/plain; charset=utf-8']], Buffer.from('Unauthorized'));
       }
       let body;

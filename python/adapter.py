@@ -53,7 +53,7 @@ def key_matches(values, expected):
     """Whether the call's X-Function-Key headers are one value whose SHA-256 is expected (compared in constant time)."""
     if len(values) != 1:
         return False
-    # http.server keeps the spaces and tabs around a header value, Node.js does not: neither is part of the key
+    # http.server keeps the trailing spaces and tabs of a header value, Node.js does not: neither is part of the key
     given = hashlib.sha256(values[0].strip(" \t").encode("latin-1", "replace")).hexdigest()
     return hmac.compare_digest(given.encode(), expected.encode())
 
@@ -257,7 +257,11 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         return data
 
     def _too_large(self):
-        self._send(413, [("Content-Type", "text/plain; charset=utf-8")], b"Request Entity Too Large", close=True)
+        self._refuse(413, b"Request Entity Too Large")
+
+    def _refuse(self, status, text):
+        """Answers without reading the body, then closes: the connection is not a next request."""
+        self._send(status, [("Content-Type", "text/plain; charset=utf-8")], text, close=True)
         # lingering close: read what the client is still sending, so the answer is not lost to a reset
         try:
             self.connection.shutdown(socket.SHUT_WR)
@@ -293,7 +297,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         try:
             if self.server.key_hash is not None and not key_matches(self.headers.get_all(KEY_HEADER) or [], self.server.key_hash):
                 # the body is neither read nor passed on: a caller without the key costs no more than its headers
-                self._send(401, [("Content-Type", "text/plain; charset=utf-8")], b"Unauthorized", close=True)
+                self._refuse(401, b"Unauthorized")
                 return
             try:
                 body = self._read_body()

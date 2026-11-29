@@ -662,6 +662,13 @@ class KeyedUrlContract(Contract):
             conn.endheaders()
             self.assertEqual(conn.getresponse().status, 401, (first, second))
 
+    def test_a_caller_without_the_key_that_sends_a_large_body_still_reads_the_401(self):
+        p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
+        conn = http.client.HTTPConnection("127.0.0.1", p.port, timeout=15)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/echo", body=b"x" * 5_000_000)  # http.client reads the answer only after it has sent it all
+        self.assertEqual(conn.getresponse().status, 401)
+
     def test_a_refusal_closes_the_connection_so_the_unread_body_is_not_a_next_request(self):
         p = self.serve(TITAN_KEY_SHA256=KEY_SHA256)
         conn = http.client.HTTPConnection("127.0.0.1", p.port, timeout=15)
