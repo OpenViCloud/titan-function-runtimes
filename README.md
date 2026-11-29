@@ -17,13 +17,14 @@ repository, sets that): `/function` holds the customer's code and is read-only, 
 
 ## The contract
 
-The same for every runtime, with the differences named. `tests/contract/contract_test.py` runs its cases against all three; the
-cases that need a handler of the wrong shape (a dynamic language can return one, a typed Go handler cannot), the ones about
-loading a module (Go links its handler at build time), `sys.exit` in a handler (Python), a promise left unhandled (Node.js) and a
-SIGTERM during the program's own initialisation (Go) run against the languages they apply to only.
+The same for every runtime, with the differences named. `tests/contract/contract_test.py` runs its cases against all three;
+the cases that need a handler of the wrong shape (a dynamic language can return one, a typed Go handler cannot), the ones
+about loading a module (Go links its handler at build time), `sys.exit` in a handler (Python), a promise left unhandled
+(Node.js), the URL's key (Python and Node.js: Go does not check one) and a SIGTERM during the program's own initialisation
+(Go) run against the languages they apply to only.
 
 **HTTP** (`TITAN_TRIGGER=http`, the default): the adapter listens on `$PORT` and turns a request into an `event` and the
-return value into the response.
+return value into the response. Python and Node.js first check the URL's key when `TITAN_KEY_SHA256` is set (the table below).
 
 ```
 event    {trigger: "http", method, path, query, headers, body, isBase64Encoded}
@@ -34,7 +35,7 @@ event    {trigger: "http", method, path, query, headers, body, isBase64Encoded}
            query: {name: "a,b"}: split on "&" only, a malformed escape stays as written, a repeated name is joined by ",";
                   percent-escaped bytes that are not UTF-8 become U+FFFD (how many of them for a cut-off multi-byte sequence
                   differs); raw non-ASCII bytes in the target are not valid HTTP and are not specified
-           headers: lower-case names; a repeated header is joined by ", "
+           headers: lower-case names; a repeated header is joined by ", "; Python and Node.js leave out `x-function-key`, set or not
            body: a string if it is UTF-8 (a leading byte order mark stays), else base64 with isBase64Encoded true;
                  a body over 6 MiB is answered 413 and the function is not called
 return   {statusCode, headers, body[, isBase64Encoded]}   or a string (200, text/plain; charset=utf-8)
@@ -78,6 +79,7 @@ handler, `PORT` not plain digits) exits 1 at start.
 | `TITAN_TIMEOUT_SECONDS` | all | the time the function has; `context` reports what is left |
 | `TITAN_SCHEDULE`, `TITAN_SCHEDULED_TIME` | all | for the cron event; `TITAN_SCHEDULED_TIME` unset means the minute in `TITAN_JOB_NAME` |
 | `TITAN_JOB_NAME` | all (cron only) | the name of the run's Job, `<cronjob>-<minutes since the epoch of the scheduled time>` as the CronJob controller names it; the scheduled time when `TITAN_SCHEDULED_TIME` is unset. A name whose part after its last `-` is not 1 to 9 digits means the start minute, UTC (a Job made by hand from the CronJob usually has a name that keeps the start minute; one that ends in `-<1 to 9 digits>` is read as minutes all the same) |
+| `TITAN_KEY_SHA256` | Python, Node.js (HTTP only) | 64 lower-case hex digits: the SHA-256 of the key a call must carry in `X-Function-Key`. Set, a call whose `X-Function-Key` is absent, repeated, or hashes to another value (surrounding spaces and tabs are not part of the value) is answered `401 Unauthorized` (`text/plain`): the body is not buffered, and the function is not called. Python and Node.js never put the header in `event.headers`, whether the key is set or not. Unset or empty, the function is public; any other value, an HTTP adapter does not start (a cron run does not read the variable). Go does not check a key: its adapter is a library inside the customer's `bootstrap` (`titan-ops features/ovc-function/design.md#function-url`) |
 
 ## A Go function
 

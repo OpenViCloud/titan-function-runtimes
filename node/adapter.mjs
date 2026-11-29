@@ -4,8 +4,8 @@
 //
 // Environment: PORT, TITAN_HANDLER (`module.function`), TITAN_TRIGGER (`http` or `cron`), TITAN_FUNCTION_ID,
 // TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS, TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_JOB_NAME, TITAN_FUNCTION_DIR
-// (default /function).
-import { randomUUID } from 'node:crypto';
+// (default /function), TITAN_KEY_SHA256 (an HTTP function with it answers only a call whose X-Function-Key hashes to it).
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -20,6 +20,8 @@ const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const HEADER_VALUE = /^[\t\x20-\x7e]*$/; // visible ASCII: what every runtime sends as a header value
 const TARGET = /^(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?]*)?([^?]*)(?:\?([\s\S]*))?$/;
 const EXTENSIONS = ['.mjs', '.js', '.cjs'];
+const KEY_HEADER = 'x-function-key';
+const KEY_HASH = /^[0-9a-f]{64}$/;
 
 class InvalidResponse extends Error {}
 
@@ -116,10 +118,46 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
+// The hash a call's X-Function-Key must have, or null for a public function. A value that is not 64 lower-case hex digits
+// is an error: a function meant to be locked must not start open.
+function keyHashFromEnv() {
+  const raw = process.env.TITAN_KEY_SHA256 ?? '';
+  if (raw === '') return null;
+  if (!KEY_HASH.test(raw)) fail('TITAN_KEY_SHA256 is not 64 lower-case hex digits');
+  return raw;
+}
+
+// Whether the call's X-Function-Key headers are one value whose SHA-256 is expected (compared in constant time).
+export function keyMatches(values, expected) {
+  if (values?.length !== 1) return false;
+  const given = createHash('sha256').update(Buffer.from(values[0], 'latin1')).digest('hex');
+  return timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}
+
+// Reads and drops what the client is still sending: until it ends, 1 s, or 16 times the body cap.
+function discard(req) {
+  return new Promise((resolve) => {
+    let seen = 0;
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, 1000);
+    req.on('data', (chunk) => {
+      seen += chunk.length;
+      if (seen > 16 * MAX_BODY) done();
+    });
+    req.once('end', done);
+    req.once('close', done);
+    req.once('error', done);
+  });
+}
+
 function runHttp(handler) {
   const raw = process.env.PORT || '8080';
   const port = Number(raw);
   if (!/^[0-9]+$/.test(raw) || port > 65535) fail(`PORT ${JSON.stringify(raw)} is not a number`);
+  const keyHash = keyHashFromEnv();
   let inflight = 0;
   let stopping = false;
 
@@ -137,6 +175,14 @@ function runHttp(handler) {
       res.end(req.method === 'HEAD' || status === 204 || status === 304 ? undefined : body);
     };
     try {
+      if (keyHash !== null && !keyMatches(req.headersDistinct[KEY_HEADER], keyHash)) {
+        // the body is discarded, not buffered or passed on, and the function is not called. The
+        // answer waits for the body to end (at most 1 s, 16 times the cap), as a caller that sends it all before it reads
+        // would otherwise get a reset instead of the 401
+        res.setHeader('connection', 'close');
+        await discard(req);
+        return send(401, [['content-type', 'text/plain; charset=utf-8']], Buffer.from('Unauthorized'));
+      }
       let body;
       try {
         body = await readBody(req);
@@ -152,7 +198,8 @@ function runHttp(handler) {
       const query = new Map(); // not an object literal: a name like `constructor` or `__proto__` is a name here
       for (const [k, v] of new URLSearchParams('&' + rawQuery)) query.set(k, query.has(k) ? `${query.get(k)},${v}` : v);
       const headers = new Map();
-      for (const [k, v] of Object.entries(req.headersDistinct)) headers.set(k, v.join(', '));
+      // the key is the caller's secret: the function never sees it
+      for (const [k, v] of Object.entries(req.headersDistinct)) if (k !== KEY_HEADER) headers.set(k, v.join(', '));
       let text;
       let isBase64Encoded = false;
       try {

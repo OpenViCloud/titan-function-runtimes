@@ -5,9 +5,11 @@ kernel gives PID 1 no default action for SIGTERM, so it handles SIGTERM itself. 
 
 Environment: PORT, TITAN_HANDLER (`module.function`), TITAN_TRIGGER (`http` or `cron`), TITAN_FUNCTION_ID,
 TITAN_VERSION_ID, TITAN_TIMEOUT_SECONDS, TITAN_SCHEDULE, TITAN_SCHEDULED_TIME, TITAN_JOB_NAME, TITAN_FUNCTION_DIR
-(default /function).
+(default /function), TITAN_KEY_SHA256 (an HTTP function with it answers only a call whose X-Function-Key hashes to it).
 """
 import base64
+import hashlib
+import hmac
 import http.server
 import importlib
 import inspect
@@ -30,6 +32,30 @@ HEADER_VALUE = re.compile(r"[\t\x20-\x7e]*")  # visible ASCII: what every runtim
 CHUNK_SIZE = re.compile(r"[0-9a-fA-F]{1,8}")
 TARGET = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?]*)?([^?]*)(?:\?(.*))?$", re.S)
 TOKEN_CHARS = frozenset("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+KEY_HEADER = "x-function-key"
+KEY_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def key_hash_from_env():
+    """The hash a call's X-Function-Key must have, or None for a public function. A value that is not 64 lower-case hex
+    digits is an error: a function meant to be locked must not start open."""
+    raw = os.environ.get("TITAN_KEY_SHA256", "")
+    if raw == "":
+        return None
+    if not KEY_HASH.fullmatch(raw):
+        sys.exit("TITAN_KEY_SHA256 is not 64 lower-case hex digits")
+    return raw
+
+
+def key_matches(values, expected):
+    """Whether the call's X-Function-Key headers are one value whose SHA-256 is expected (compared in constant time)."""
+    if len(values) != 1:
+        return False
+    # http.server keeps the trailing spaces and tabs of a header value, Node.js does not: neither is part of the key
+    given = hashlib.sha256(values[0].strip(" \t").encode("latin-1", "replace")).hexdigest()
+    return hmac.compare_digest(given.encode(), expected.encode())
 
 
 class Context:
@@ -164,6 +190,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.inflight = Inflight()
         self.stopping = False
         self.timeout_seconds = _timeout()
+        self.key_hash = key_hash_from_env()
         # dual-stack when the kernel has IPv6, IPv4 only when it does not (the socket call itself fails then)
         for family, address in ((socket.AF_INET6, "::"), (socket.AF_INET, "0.0.0.0")):
             self.address_family = family
@@ -230,13 +257,23 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         return data
 
     def _too_large(self):
-        self._send(413, [("Content-Type", "text/plain; charset=utf-8")], b"Request Entity Too Large", close=True)
+        self._refuse(413, b"Request Entity Too Large")
+
+    def _refuse(self, status, text, within=None):
+        """Answers first, then closes the connection (what is left on the wire is not a next request), dropping what the
+        client still sends so the answer is not lost to a reset: for `within` seconds in all when given, else until the
+        client has gone quiet for 1 s."""
+        deadline = None if within is None else time.monotonic() + within
+        self._send(status, [("Content-Type", "text/plain; charset=utf-8")], text, close=True)
         # lingering close: read what the client is still sending, so the answer is not lost to a reset
         try:
             self.connection.shutdown(socket.SHUT_WR)
-            self.connection.settimeout(1.0)
             drained = 0
             while drained < 16 * MAX_BODY:
+                left = 1.0 if deadline is None else deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.connection.settimeout(left)
                 chunk = self.connection.recv(1 << 16)
                 if not chunk:
                     break
@@ -264,6 +301,10 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
     def _serve(self):
         self.server.inflight.enter()
         try:
+            if self.server.key_hash is not None and not key_matches(self.headers.get_all(KEY_HEADER) or [], self.server.key_hash):
+                # the body is not buffered or passed on, only dropped after the answer (1 s at most), and the function is not called
+                self._refuse(401, b"Unauthorized", within=1.0)
+                return
             try:
                 body = self._read_body()
             except BadRequest:
@@ -280,7 +321,8 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 query[key] = query[key] + "," + value if key in query else value
             headers = {}
             for key in self.headers:
-                headers[key.lower()] = ", ".join(self.headers.get_all(key))
+                if key.lower() != KEY_HEADER:  # the key is the caller's secret: the function never sees it
+                    headers[key.lower()] = ", ".join(self.headers.get_all(key))
             try:
                 text, is_b64 = body.decode("utf-8"), False
             except UnicodeDecodeError:

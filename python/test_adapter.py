@@ -1,6 +1,7 @@
 """Unit tests of what is only Python's: how a handler is found, and which values are a response. The HTTP and cron
 behaviour is in tests/contract/contract_test.py, which runs the same cases against every runtime."""
 import errno
+import hashlib
 import os
 import socket
 import sys
@@ -124,6 +125,33 @@ class PortInUse(unittest.TestCase):
         holder.listen()
         with self.assertRaises(OSError):
             adapter.Server(holder.getsockname()[1], lambda e, c: "x")
+
+
+class Key(unittest.TestCase):
+    KEY = "ovcf_" + "k" * 43
+    HASH = hashlib.sha256(KEY.encode()).hexdigest()
+
+    def test_only_one_value_with_the_hash_matches(self):
+        self.assertTrue(adapter.key_matches([self.KEY], self.HASH))
+        for values in ([], [""], ["x"], [self.KEY, self.KEY], [self.KEY.upper()]):
+            self.assertFalse(adapter.key_matches(values, self.HASH), values)
+
+    def test_spaces_and_tabs_around_the_value_are_not_part_of_the_key(self):
+        for value in (" " + self.KEY, self.KEY + "\t", " \t" + self.KEY + " "):
+            self.assertTrue(adapter.key_matches([value], self.HASH), repr(value))
+
+    def test_a_header_with_non_ascii_bytes_does_not_match_and_does_not_raise(self):
+        self.assertFalse(adapter.key_matches(["\u00e9"], self.HASH))
+
+    def test_the_hash_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"TITAN_KEY_SHA256": self.HASH}):
+            self.assertEqual(adapter.key_hash_from_env(), self.HASH)
+        for unset in ({}, {"TITAN_KEY_SHA256": ""}):
+            with mock.patch.dict(os.environ, unset, clear=True):
+                self.assertIsNone(adapter.key_hash_from_env())
+        for bad in ("abc", self.HASH.upper(), self.HASH + "0"):
+            with mock.patch.dict(os.environ, {"TITAN_KEY_SHA256": bad}), self.assertRaises(SystemExit):
+                adapter.key_hash_from_env()
 
 
 class Context(unittest.TestCase):
