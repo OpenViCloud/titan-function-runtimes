@@ -1,0 +1,22 @@
+name: Scan
+
+# This repository's libraries against the published advisories and its code against CodeQL's security rules, on every
+# pull request and every day: an advisory can name a library nobody has touched. A finding that cannot be fixed yet is
+# a line of .github/vulnerability-exceptions.txt, with a last day (titan-ops architecture/dependency-scan.md#exceptions).
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan
+    uses: OpenViCloud/titan-regression/.github/workflows/vulnerability-scan.yml@main
+    with:
+      go: true
+      code: '["go", "python", "javascript-typescript"]'
